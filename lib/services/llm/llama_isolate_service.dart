@@ -22,7 +22,7 @@ class GenerationTokenEvent {
 }
 
 /// Сервис локального инференса поверх llama.cpp в фоновом Isolate.
-/// Оптимизирован под максимальный tok/s: use_mmap, GPU offload (Metal/Vulkan),
+/// Оптимизирован под максимальный tok/s: use_mmap, GPU offload (Metal/OpenCL),
 /// Flash Attention и фоновый Isolate без блокировки UI.
 class LlamaIsolateService {
   LlamaParent? _llamaParent;
@@ -31,6 +31,7 @@ class LlamaIsolateService {
 
   String? _loadedModelPath;
   String? _loadedMmprojPath;
+  bool _usedCpuFallback = false;
   ChatTemplateType _detectedTemplate = ChatTemplateType.chatml;
 
   final GgufMetadataReader _metadataReader = GgufMetadataReader();
@@ -38,6 +39,7 @@ class LlamaIsolateService {
 
   bool get isModelLoaded => _llamaParent != null;
   String? get loadedModelPath => _loadedModelPath;
+  bool get usedCpuFallback => _usedCpuFallback;
   ChatTemplateType get detectedTemplate => _detectedTemplate;
 
   /// Загружает модель (.gguf и опционально mmproj) в фоновый Isolate.
@@ -53,12 +55,51 @@ class LlamaIsolateService {
     }
 
     await unloadModel();
+    _usedCpuFallback = false;
 
     final headerInfo = await _metadataReader.inspectFile(modelPath);
     _detectedTemplate = headerInfo.detectedTemplate;
 
+    LlamaParent parent;
+    try {
+      parent = await _initParent(
+        modelPath: modelPath,
+        mmprojPath: mmprojPath,
+        params: params,
+        nGpuLayers: params.nGpuLayers,
+      );
+    } catch (gpuError) {
+      // Android-сборка поставляет OpenCL-бэкенд (libggml-opencl.so).
+      // На устройствах без работающего OpenCL nGpuLayers=-1 падает — пробуем CPU.
+      if (!Platform.isAndroid || params.nGpuLayers == 0) rethrow;
+      try {
+        parent = await _initParent(
+          modelPath: modelPath,
+          mmprojPath: mmprojPath,
+          params: params,
+          nGpuLayers: 0,
+        );
+        _usedCpuFallback = true;
+      } catch (cpuError) {
+        throw StateError(
+          'Не удалось загрузить модель на GPU ($gpuError) и на CPU ($cpuError)',
+        );
+      }
+    }
+
+    _llamaParent = parent;
+    _loadedModelPath = modelPath;
+    _loadedMmprojPath = mmprojPath;
+  }
+
+  Future<LlamaParent> _initParent({
+    required String modelPath,
+    required String? mmprojPath,
+    required GenerationParams params,
+    required int nGpuLayers,
+  }) async {
     final modelParams = ModelParams()
-      ..nGpuLayers = params.nGpuLayers
+      ..nGpuLayers = nGpuLayers
       ..useMemorymap = params.useMmap;
 
     final contextParams = ContextParams()
@@ -89,10 +130,7 @@ class LlamaIsolateService {
 
     final parent = LlamaParent(loadCommand);
     await parent.init();
-
-    _llamaParent = parent;
-    _loadedModelPath = modelPath;
-    _loadedMmprojPath = mmprojPath;
+    return parent;
   }
 
   /// Запускает потоковую генерацию ответа (текст + опциональные пути к изображениям).

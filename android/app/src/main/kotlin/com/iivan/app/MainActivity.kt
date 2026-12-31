@@ -8,6 +8,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val memoryChannel = "com.iivan.app/memory"
+    private val downloadServiceChannel = "com.iivan.app/download_service"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -29,6 +30,22 @@ class MainActivity : FlutterActivity() {
                     )
                 } else {
                     result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, downloadServiceChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> {
+                        val title = call.argument<String>("title") ?: "Загрузка модели ИИван"
+                        DownloadForegroundService.start(this, title)
+                        result.success(null)
+                    }
+                    "stop" -> {
+                        DownloadForegroundService.stop(this)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
                 }
             }
     }

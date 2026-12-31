@@ -21,3 +21,8 @@ ios/Flutter/Flutter.podspec
 Payload/
 *.ipa
 *.apk
+pubspec.lock
+**/GeneratedPluginRegistrant.*
+ios/Flutter/Generated.xcconfig
+ios/Flutter/flutter_export_environment.sh
+ios/Flutter/ephemeral/

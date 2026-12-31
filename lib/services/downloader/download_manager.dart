@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:iivan/services/downloader/foreground_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -92,6 +93,7 @@ class ResumableDownloadManager {
     _cancelTokens[taskId] = cancelToken;
 
     final controller = StreamController<DownloadProgress>();
+    await DownloadForegroundService.start('Загрузка $fileName');
 
     unawaited(() async {
       IOSink? sink;
@@ -224,6 +226,7 @@ class ResumableDownloadManager {
           error: e.toString(),
         ));
       } finally {
+        await DownloadForegroundService.stop();
         _cancelTokens.remove(taskId);
         if (!controller.isClosed) {
           await controller.close();
